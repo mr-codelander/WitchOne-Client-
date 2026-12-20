@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """Build the WitchOne 1.8.9 launcher version and distributable ZIP."""
 
@@ -83,6 +82,38 @@ def validate_app_jar(path):
         )
 
 
+def validate_log4j_libraries(libraries):
+    log4j_entries = [
+        library for library in libraries
+        if str(library.get("name", "")).startswith(
+            "org.apache.logging.log4j:"
+        )
+    ]
+
+    required = (
+        "org.apache.logging.log4j:log4j-api:",
+        "org.apache.logging.log4j:log4j-core:",
+    )
+
+    missing = [
+        prefix for prefix in required
+        if not any(
+            str(library.get("name", "")).startswith(prefix)
+            for library in log4j_entries
+        )
+    ]
+
+    if missing:
+        raise RuntimeError(
+            "Official Minecraft metadata is missing Log4j libraries: "
+            + ", ".join(missing)
+        )
+
+    print("VERIFIED: Official Log4j libraries retained in version JSON")
+    for library in log4j_entries:
+        print("LOG4J:", library.get("name"))
+
+
 def sha256(path):
     digest = hashlib.sha256()
 
@@ -106,7 +137,6 @@ def verify_file(path):
 
 def main():
     parser = argparse.ArgumentParser()
-
     parser.add_argument(
         "--base",
         required=True,
@@ -196,13 +226,12 @@ def main():
     custom["id"] = VERSION_ID
     custom["mainClass"] = "witchone.bootstrap.Main"
 
-    custom["libraries"] = [
-        library
-        for library in custom.get("libraries", [])
-        if not str(
-            library.get("name", "")
-        ).startswith("org.apache.logging.log4j:")
-    ]
+    # IMPORTANT:
+    # Do NOT remove Log4j from the official Minecraft metadata.
+    # PojavLauncher needs these library entries in the version JSON
+    # so it can resolve the dependencies on its launcher classpath.
+    custom["libraries"] = list(custom.get("libraries", []))
+    validate_log4j_libraries(custom["libraries"])
 
     if "minecraftArguments" in metadata:
         custom["minecraftArguments"] = metadata["minecraftArguments"]
@@ -213,7 +242,6 @@ def main():
     custom["type"] = "release"
 
     json_file = version_dir / (VERSION_ID + ".json")
-
     json_file.write_text(
         json.dumps(
             custom,
@@ -225,8 +253,9 @@ def main():
 
     # Validate generated JSON.
     with json_file.open("r", encoding="utf-8") as file:
-        json.load(file)
+        generated_json = json.load(file)
 
+    validate_log4j_libraries(generated_json.get("libraries", []))
     verify_file(json_file)
 
     # 4. Compile launcher bootstrap.
@@ -330,7 +359,6 @@ def main():
         "w",
         zipfile.ZIP_DEFLATED
     ) as archive:
-
         for file in version_dir.rglob("*"):
             if file.is_file():
                 archive.write(
