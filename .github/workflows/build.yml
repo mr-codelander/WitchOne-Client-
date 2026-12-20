@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 60
 
     steps:
+
       # 1. Checkout complete repository
       - name: Checkout WitchOne Source
         uses: actions/checkout@v4
@@ -51,8 +52,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y unzip zip
 
+          echo "========== JAVA =========="
           java -version
+          javac -version
+
+          echo "========== PYTHON =========="
           python --version
+
+          echo "========== MAVEN =========="
           mvn -version
 
       # 5. Validate repository source
@@ -68,6 +75,7 @@ jobs:
           REQUIRED_FILES=(
             "tools/apply_overlay.py"
             "tools/package_version.py"
+            "src/main/java/witchone/bootstrap/Main.java"
           )
 
           for file in "${REQUIRED_FILES[@]}"; do
@@ -75,6 +83,8 @@ jobs:
               echo "::error::Missing source file: $file"
               exit 1
             fi
+
+            echo "OK: $file"
           done
 
           python -m py_compile \
@@ -89,14 +99,18 @@ jobs:
         run: |
           set -euo pipefail
 
+          BASE="$RUNNER_TEMP/mavenmcp"
+
           git clone --depth 1 \
             https://github.com/Marcelektro/MavenMCP-1.8.9.git \
-            "$RUNNER_TEMP/mavenmcp"
+            "$BASE"
 
-          if [ ! -f "$RUNNER_TEMP/mavenmcp/pom.xml" ]; then
+          if [ ! -f "$BASE/pom.xml" ]; then
             echo "::error::MavenMCP pom.xml not found"
             exit 1
           fi
+
+          echo "MavenMCP downloaded successfully."
 
       # 7. Apply WitchOne overlay
       - name: Apply WitchOne Source
@@ -110,7 +124,7 @@ jobs:
 
           echo "WitchOne overlay applied successfully."
 
-
+      # 8. Build WitchOne
       - name: Build WitchOne
         shell: bash
         run: |
@@ -119,6 +133,7 @@ jobs:
           cd "$RUNNER_TEMP/mavenmcp"
 
           echo "========== BUILD ENVIRONMENT =========="
+
           java -version
           mvn -version
 
@@ -154,43 +169,98 @@ jobs:
 
           echo "Maven build completed successfully."
 
-      # 9. Verify final files
+          echo "========== MAVEN JAR OUTPUTS =========="
+
+          find target -maxdepth 2 -type f -name "*.jar" -print
+
+      # 9. Package WitchOne Client
+      - name: Package WitchOne Client
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BASE="$RUNNER_TEMP/mavenmcp"
+          DIST="$RUNNER_TEMP/mavenmcp/dist"
+
+          echo "========== STARTING PACKAGING =========="
+
+          python "$GITHUB_WORKSPACE/tools/package_version.py" \
+            --base "$BASE" \
+            --out "$DIST"
+
+          echo ""
+          echo "========== PACKAGING OUTPUTS =========="
+
+          if [ ! -d "$DIST" ]; then
+            echo "::error::Dist directory was not created"
+            exit 1
+          fi
+
+          find "$DIST" -maxdepth 4 -type f -print
+
+          echo "WitchOne packaging completed."
+
+      # 10. Verify final files
       - name: Verify WitchOne Build
         shell: bash
         run: |
           set -euo pipefail
 
-          DIST="$GITHUB_WORKSPACE/dist"
+          DIST="$RUNNER_TEMP/mavenmcp/dist"
           VERSION="$DIST/WitchOne-1.8.9"
+
+          echo "========== CHECKING BUILD OUTPUTS =========="
 
           REQUIRED_OUTPUTS=(
             "$VERSION/WitchOne-1.8.9.json"
             "$VERSION/WitchOne-1.8.9.jar"
             "$VERSION/WitchOne_app.jar"
+            "$VERSION/README-INSTALL.txt"
             "$DIST/WitchOne-Client-V1.zip"
           )
-
-          echo "Checking build outputs..."
 
           for file in "${REQUIRED_OUTPUTS[@]}"; do
             if [ ! -s "$file" ]; then
               echo "::error::Missing or empty output: $file"
-              find "$DIST" -maxdepth 4 -type f || true
+
+              echo "========== AVAILABLE FILES =========="
+
+              find "$DIST" -maxdepth 5 -type f || true
+
               exit 1
             fi
 
             echo "OK: $file"
           done
 
+          echo ""
+          echo "========== VALIDATING JSON =========="
+
           python -m json.tool \
             "$VERSION/WitchOne-1.8.9.json" \
             > /dev/null
 
+          echo "JSON validation successful."
+
+          echo ""
+          echo "========== VALIDATING VERSION JAR =========="
+
+          unzip -t "$VERSION/WitchOne-1.8.9.jar"
+
+          echo ""
+          echo "========== VALIDATING APP JAR =========="
+
+          unzip -t "$VERSION/WitchOne_app.jar"
+
+          echo ""
+          echo "========== VALIDATING ZIP =========="
+
           unzip -t "$DIST/WitchOne-Client-V1.zip"
 
-          echo "All output checks passed."
+          echo ""
+          echo "ALL OUTPUT CHECKS PASSED!"
 
-      # 10. Upload final client
+      # 11. Upload final client ZIP
       - name: Upload WitchOne Client V1
         uses: actions/upload-artifact@v4
         with:
@@ -200,7 +270,7 @@ jobs:
           compression-level: 0
           retention-days: 30
 
-      # 11. Upload standalone JARs
+      # 12. Upload standalone JARs
       - name: Upload WitchOne JAR Files
         uses: actions/upload-artifact@v4
         with:
@@ -211,7 +281,18 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # 12. Save build log
+      # 13. Upload version metadata
+      - name: Upload WitchOne Metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: WitchOne-Version-Metadata
+          path: |
+            ${{ runner.temp }}/mavenmcp/dist/WitchOne-1.8.9/WitchOne-1.8.9.json
+            ${{ runner.temp }}/mavenmcp/dist/WitchOne-1.8.9/README-INSTALL.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      # 14. Save Maven build log
       - name: Upload Maven Build Log
         if: always()
         uses: actions/upload-artifact@v4
