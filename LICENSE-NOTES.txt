@@ -1,3 +1,0 @@
-WitchOne-specific source in this repository is authored for the WitchOne Client project.
-The build workflow fetches the separate MavenMCP-1.8.9 repository at build time; review that upstream repository's license and Minecraft/Mojang terms before distributing generated binaries.
-The CM Client archive supplied by the user was inspected for version/bootstrap structure only. Its compiled classes and proprietary module implementations are not copied into this project.
