@@ -110,13 +110,19 @@ jobs:
 
           echo "WitchOne overlay applied successfully."
 
-      # 8. Build client
+
       - name: Build WitchOne
         shell: bash
         run: |
-          set -uo pipefail
+          set +e
 
           cd "$RUNNER_TEMP/mavenmcp"
+
+          echo "========== BUILD ENVIRONMENT =========="
+          java -version
+          mvn -version
+
+          echo "========== STARTING MAVEN BUILD =========="
 
           mvn \
             --batch-mode \
@@ -128,11 +134,21 @@ jobs:
 
           RESULT=$?
 
-          echo "========== MAVEN BUILD LOG =========="
-          tail -n 200 "$RUNNER_TEMP/maven-build.log"
+          echo ""
+          echo "========== MAVEN ERRORS =========="
+
+          grep -n -A 8 -B 5 \
+            -E '\[ERROR\]|BUILD FAILURE|Caused by:|COMPILATION ERROR' \
+            "$RUNNER_TEMP/maven-build.log" \
+            | tail -n 180 || true
+
+          echo ""
+          echo "========== LAST 150 LOG LINES =========="
+
+          tail -n 150 "$RUNNER_TEMP/maven-build.log"
 
           if [ "$RESULT" -ne 0 ]; then
-            echo "::error::WitchOne Maven build failed"
+            echo "::error::WitchOne Maven build failed with exit code $RESULT"
             exit "$RESULT"
           fi
 
