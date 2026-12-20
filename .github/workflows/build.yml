@@ -55,7 +55,6 @@ jobs:
           fi
 
           mkdir -p "$RUNNER_TEMP/witchone-source"
-
           unzip -q "$ZIP" -d "$RUNNER_TEMP/witchone-source"
 
           SOURCE_ROOT=""
@@ -80,8 +79,6 @@ jobs:
 
           echo "SOURCE_ROOT=$SOURCE_ROOT" >> "$GITHUB_ENV"
 
-          echo "Source directory: $SOURCE_ROOT"
-
       - name: Validate source files
         shell: bash
         run: |
@@ -96,45 +93,45 @@ jobs:
 
       - name: Download Minecraft 1.8.9 base
         run: |
+          set -euo pipefail
+
           git clone --depth 1 \
             https://github.com/Marcelektro/MavenMCP-1.8.9.git \
             "$RUNNER_TEMP/mavenmcp"
 
       - name: Apply WitchOne source
         run: |
+          set -euo pipefail
+
           python "$SOURCE_ROOT/tools/apply_overlay.py" \
             --base "$RUNNER_TEMP/mavenmcp" \
             --project "$SOURCE_ROOT"
 
+      - name: Build WitchOne
+        shell: bash
+        run: |
+          set +e
 
-- name: Build WitchOne
-  shell: bash
-  run: |
-    set +e
+          cd "$RUNNER_TEMP/mavenmcp"
 
-    cd "$RUNNER_TEMP/mavenmcp"
+          mvn \
+            --batch-mode \
+            --no-transfer-progress \
+            -Dstyle.color=never \
+            -e \
+            clean package \
+            > "$RUNNER_TEMP/maven-build.log" 2>&1
 
-    mvn \
-      --batch-mode \
-      --no-transfer-progress \
-      -Dstyle.color=never \
-      -e \
-      clean package \
-      > "$RUNNER_TEMP/maven-build.log" 2>&1
+          RESULT=$?
 
-    RESULT=$?
+          tail -n 180 "$RUNNER_TEMP/maven-build.log"
 
-    echo "MAVEN_EXIT_CODE=$RESULT"
-    echo "========== MAVEN LOG =========="
-    tail -n 180 "$RUNNER_TEMP/maven-build.log"
+          if [ "$RESULT" -ne 0 ]; then
+            echo "::error::Maven build failed"
+            exit "$RESULT"
+          fi
 
-    if [ "$RESULT" -ne 0 ]; then
-      echo "::error::Maven build failed with exit code $RESULT"
-      exit "$RESULT"
-    fi
-
-    echo "Maven build successful!"
-
+          echo "Maven build successful!"
 
       - name: Verify output
         if: success()
@@ -142,33 +139,28 @@ jobs:
         run: |
           set -euo pipefail
 
-          VERSION="dist/WitchOne-1.8.9"
+          VERSION="$RUNNER_TEMP/mavenmcp/dist/WitchOne-1.8.9"
 
           test -s "$VERSION/WitchOne-1.8.9.json"
           test -s "$VERSION/WitchOne-1.8.9.jar"
           test -s "$VERSION/WitchOne_app.jar"
-          test -s dist/WitchOne-Client-V1.zip
+          test -s "$RUNNER_TEMP/mavenmcp/dist/WitchOne-Client-V1.zip"
 
           python -m json.tool \
             "$VERSION/WitchOne-1.8.9.json" > /dev/null
 
-          unzip -t dist/WitchOne-Client-V1.zip
-
-          echo "WitchOne package verification passed."
+          unzip -t \
+            "$RUNNER_TEMP/mavenmcp/dist/WitchOne-Client-V1.zip"
 
       - name: Upload WitchOne Client
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: WitchOne-Client-V1
-          path: dist/WitchOne-Client-V1.zip
+          path: ${{ runner.temp }}/mavenmcp/dist/WitchOne-Client-V1.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
-
-      - name: Upload Maven diagnostic log
-        if: always() && hashFiles('') == 'never'
-        run: echo "Diagnostic placeholder"
 
       - name: Save Maven log
         if: always()
