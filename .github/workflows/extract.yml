@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Extract ZIP
         shell: bash
@@ -30,7 +32,6 @@ jobs:
           fi
 
           mkdir -p "$TEMP"
-
           unzip -q "$ZIP" -d "$TEMP"
 
           SOURCE_ROOT=""
@@ -67,18 +68,10 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-# Restore GitHub Actions workflow files
-git restore --source=HEAD --staged --worktree -- .github/workflows
 
-git add -A
+          # Restore original workflow files
+          git restore --source=HEAD --staged --worktree -- .github/workflows
 
-if git diff --cached --quiet; then
-  echo "No changes to commit."
-  exit 0
-fi
-
-git commit -m "Extract WitchOne Client V1 source"
-git push
           git add -A
 
           if git diff --cached --quiet; then
