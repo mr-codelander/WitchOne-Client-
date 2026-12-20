@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 60
 
     steps:
+
       # 1. Checkout complete repository
       - name: Checkout WitchOne Source
         uses: actions/checkout@v4
@@ -29,13 +30,12 @@ jobs:
           fetch-depth: 1
           submodules: recursive
 
-      # 2. Java 8 with Maven dependency cache
+      # 2. Java 8
       - name: Setup Java 8
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '8'
-          cache: maven
 
       # 3. Python
       - name: Setup Python 3.11
@@ -124,77 +124,53 @@ jobs:
 
           echo "WitchOne overlay applied successfully."
 
-      # 8. Build WitchOne with automatic retry
+      # 8. Build WitchOne
       - name: Build WitchOne
         shell: bash
         run: |
-          set -uo pipefail
+          set +e
 
           cd "$RUNNER_TEMP/mavenmcp"
 
           echo "========== BUILD ENVIRONMENT =========="
+
           java -version
           mvn -version
 
-          LOG="$RUNNER_TEMP/maven-build.log"
-          RESULT=1
+          echo "========== STARTING MAVEN BUILD =========="
 
-          for ATTEMPT in 1 2 3 4 5; do
-            echo ""
-            echo "========== MAVEN BUILD ATTEMPT $ATTEMPT/5 =========="
+          mvn \
+            --batch-mode \
+            --no-transfer-progress \
+            -Dstyle.color=never \
+            -e \
+            clean package \
+            > "$RUNNER_TEMP/maven-build.log" 2>&1
 
-            mvn \
-              --batch-mode \
-              --no-transfer-progress \
-              -Dstyle.color=never \
-              -Dmaven.wagon.http.retryHandler.count=5 \
-              -Dmaven.wagon.httpconnectionManager.ttlSeconds=30 \
-              -e \
-              clean package \
-              > "$LOG" 2>&1
-
-            RESULT=$?
-
-            if [ "$RESULT" -eq 0 ]; then
-              echo "Maven build succeeded."
-              break
-            fi
-
-            if ! grep -qE \
-              '429|Too Many Requests|503|502|504|Connection reset|Read timed out' \
-              "$LOG"; then
-              echo "Non-transient Maven error detected."
-              break
-            fi
-
-            if [ "$ATTEMPT" -lt 5 ]; then
-              WAIT=$((ATTEMPT * 20))
-              echo "Temporary repository/network error."
-              echo "Retrying in ${WAIT} seconds..."
-              sleep "$WAIT"
-            fi
-          done
+          RESULT=$?
 
           echo ""
           echo "========== MAVEN ERRORS =========="
 
           grep -n -A 8 -B 5 \
             -E '\[ERROR\]|BUILD FAILURE|Caused by:|COMPILATION ERROR' \
-            "$LOG" | tail -n 180 || true
+            "$RUNNER_TEMP/maven-build.log" \
+            | tail -n 180 || true
 
           echo ""
           echo "========== LAST 150 LOG LINES =========="
 
-          tail -n 150 "$LOG"
+          tail -n 150 "$RUNNER_TEMP/maven-build.log"
 
           if [ "$RESULT" -ne 0 ]; then
-            echo "::error::WitchOne Maven build failed after retries."
+            echo "::error::WitchOne Maven build failed with exit code $RESULT"
             exit "$RESULT"
           fi
 
           echo "Maven build completed successfully."
 
           echo "========== MAVEN JAR OUTPUTS =========="
+
           find target -maxdepth 2 -type f -name "*.jar" -print
 
       # 9. Package WitchOne Client
@@ -248,6 +224,7 @@ jobs:
               echo "::error::Missing or empty output: $file"
 
               echo "========== AVAILABLE FILES =========="
+
               find "$DIST" -maxdepth 5 -type f || true
 
               exit 1
