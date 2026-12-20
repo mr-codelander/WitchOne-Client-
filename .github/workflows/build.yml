@@ -106,38 +106,35 @@ jobs:
             --base "$RUNNER_TEMP/mavenmcp" \
             --project "$SOURCE_ROOT"
 
-      - name: Verify Maven project
-        run: |
-          test -f "$RUNNER_TEMP/mavenmcp/pom.xml"
-          echo "Maven project found."
-          java -version
-          mvn -version
 
-      - name: Build WitchOne
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/mavenmcp"
+- name: Build WitchOne
+  shell: bash
+  run: |
+    set +e
 
-          mvn \
-            --batch-mode \
-            --no-transfer-progress \
-            -Dstyle.color=never \
-            -e \
-            clean package \
-            > "$RUNNER_TEMP/maven-build.log" 2>&1
+    cd "$RUNNER_TEMP/mavenmcp"
 
-          RESULT=$?
+    mvn \
+      --batch-mode \
+      --no-transfer-progress \
+      -Dstyle.color=never \
+      -e \
+      clean package \
+      > "$RUNNER_TEMP/maven-build.log" 2>&1
 
-          cat "$RUNNER_TEMP/maven-build.log"
+    RESULT=$?
 
-          if [ "$RESULT" -ne 0 ]; then
-            echo "::error::Maven build failed with exit code $RESULT"
-            echo "Last 150 lines:"
-            tail -n 150 "$RUNNER_TEMP/maven-build.log"
-            exit "$RESULT"
-          fi
+    echo "MAVEN_EXIT_CODE=$RESULT"
+    echo "========== MAVEN LOG =========="
+    tail -n 180 "$RUNNER_TEMP/maven-build.log"
 
-          echo "Maven build successful!"
+    if [ "$RESULT" -ne 0 ]; then
+      echo "::error::Maven build failed with exit code $RESULT"
+      exit "$RESULT"
+    fi
+
+    echo "Maven build successful!"
+
 
       - name: Verify output
         if: success()
