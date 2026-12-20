@@ -160,7 +160,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          DIST="$RUNNER_TEMP/mavenmcp/dist"
+          DIST="$GITHUB_WORKSPACE/dist"
           VERSION="$DIST/WitchOne-1.8.9"
 
           REQUIRED_OUTPUTS=(
