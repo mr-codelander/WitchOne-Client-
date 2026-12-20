@@ -116,29 +116,28 @@ jobs:
       - name: Build WitchOne
         shell: bash
         run: |
-          set +e
-
           cd "$RUNNER_TEMP/mavenmcp"
 
           mvn \
             --batch-mode \
             --no-transfer-progress \
             -Dstyle.color=never \
+            -e \
             clean package \
-            2>&1 | tee "$RUNNER_TEMP/maven-build.log"
+            > "$RUNNER_TEMP/maven-build.log" 2>&1
 
-          RESULT=${PIPESTATUS[0]}
+          RESULT=$?
 
-          echo "MAVEN_EXIT_CODE=$RESULT"
+          cat "$RUNNER_TEMP/maven-build.log"
 
-          exit "$RESULT"
+          if [ "$RESULT" -ne 0 ]; then
+            echo "::error::Maven build failed with exit code $RESULT"
+            echo "Last 150 lines:"
+            tail -n 150 "$RUNNER_TEMP/maven-build.log"
+            exit "$RESULT"
+          fi
 
-      - name: Package WitchOne version
-        if: success()
-        run: |
-          python "$SOURCE_ROOT/tools/package_version.py" \
-            --base "$RUNNER_TEMP/mavenmcp" \
-            --out "$GITHUB_WORKSPACE/dist"
+          echo "Maven build successful!"
 
       - name: Verify output
         if: success()
