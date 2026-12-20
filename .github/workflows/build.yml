@@ -1,42 +1,13 @@
 
-name: WitchOne Client V1 Build
-
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-      - master
-
-permissions:
-  contents: read
-
-concurrency:
-  group: witchone-v1-${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
-  build:
-    name: Build WitchOne Minecraft 1.8.9
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    steps:
-      # 1. Download repository
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # 2. Find and extract the uploaded source ZIP
       - name: Extract WitchOne source
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP="WitchOne-Client-V1-source.zip"
+          ZIP="WitchOne-Client-V1.zip"
 
           if [ ! -f "$ZIP" ]; then
-            echo "::error::Source ZIP not found: $ZIP"
-            echo "Files in repository:"
+            echo "::error::ZIP not found: $ZIP"
             ls -lah
             exit 1
           fi
@@ -46,102 +17,19 @@ jobs:
           unzip -q "$ZIP" -d "$RUNNER_TEMP/witchone-source"
 
           SOURCE_ROOT="$(find "$RUNNER_TEMP/witchone-source" \
-            -type f -path '*/tools/apply_overlay.py' \
+            -type f -name 'apply_overlay.py' \
+            -path '*/tools/*' \
             -print -quit | xargs -r dirname | xargs -r dirname)"
 
-          if [ -z "$SOURCE_ROOT" ] || \
-             [ ! -f "$SOURCE_ROOT/tools/package_version.py" ]; then
-            echo "::error::Invalid WitchOne source archive"
+          if [ -z "$SOURCE_ROOT" ]; then
+            echo "::error::apply_overlay.py not found in ZIP"
+            find "$RUNNER_TEMP/witchone-source" -maxdepth 5 -type f
             exit 1
           fi
 
+          test -f "$SOURCE_ROOT/tools/package_version.py"
+
           echo "SOURCE_ROOT=$SOURCE_ROOT" >> "$GITHUB_ENV"
 
-          echo "WitchOne source extracted:"
-          find "$SOURCE_ROOT" -maxdepth 3 -type f | head -80
-
-      # 3. Java 8
-      - name: Set up Java 8
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '8'
-
-      # 4. Python
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      # 5. Validate source
-      - name: Validate WitchOne files
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test -f "$SOURCE_ROOT/tools/apply_overlay.py"
-          test -f "$SOURCE_ROOT/tools/package_version.py"
-          test -f "$SOURCE_ROOT/src/main/java/witchone/bootstrap/Main.java"
-          test -f "$SOURCE_ROOT/src/main/java/witchone/core/WitchOneClient.java"
-
-          python -m py_compile \
-            "$SOURCE_ROOT/tools/apply_overlay.py" \
-            "$SOURCE_ROOT/tools/package_version.py"
-
-      # 6. Download Minecraft 1.8.9 source base
-      - name: Download Minecraft 1.8.9 base
-        run: |
-          git clone --depth 1 \
-            https://github.com/Marcelektro/MavenMCP-1.8.9.git \
-            "$RUNNER_TEMP/mavenmcp"
-
-      # 7. Apply WitchOne modifications
-      - name: Apply WitchOne client source
-        run: |
-          python "$SOURCE_ROOT/tools/apply_overlay.py" \
-            --base "$RUNNER_TEMP/mavenmcp" \
-            --project "$SOURCE_ROOT"
-
-      # 8. Compile client
-      - name: Compile WitchOne
-        working-directory: ${{ runner.temp }}/mavenmcp
-        run: |
-          mvn --batch-mode --no-transfer-progress clean package
-
-      # 9. Package Minecraft version
-      - name: Package WitchOne version
-        run: |
-          python "$SOURCE_ROOT/tools/package_version.py" \
-            --base "$RUNNER_TEMP/mavenmcp" \
-            --out "$GITHUB_WORKSPACE/dist"
-
-      # 10. Verify output
-      - name: Verify build
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          VERSION="dist/WitchOne-1.8.9"
-
-          test -s "$VERSION/WitchOne-1.8.9.json"
-          test -s "$VERSION/WitchOne-1.8.9.jar"
-          test -s "$VERSION/WitchOne_app.jar"
-          test -s dist/WitchOne-Client-V1.zip
-
-          python -m json.tool \
-            "$VERSION/WitchOne-1.8.9.json" > /dev/null
-
-          unzip -t dist/WitchOne-Client-V1.zip
-
-          echo "WitchOne package verified."
-
-      # 11. Upload final artifact
-      - name: Upload WitchOne Client V1
-        uses: actions/upload-artifact@v4
-        with:
-          name: WitchOne-Client-V1
-          path: dist/WitchOne-Client-V1.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-          
+          echo "Source extracted successfully:"
+          find "$SOURCE_ROOT" -maxdepth 4 -type f
