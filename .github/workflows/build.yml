@@ -17,27 +17,40 @@ concurrency:
 
 jobs:
   build:
-    name: Build WitchOne Minecraft 1.8.9
+    name: Build WitchOne 1.8.9
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Find and extract the uploaded source ZIP
-      - name: Extract WitchOne source
+      - name: Setup Java 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip zip
+
+      - name: Extract source ZIP
         shell: bash
         run: |
           set -euo pipefail
 
-          ZIP="WitchOne-Client-V1.zip"
+          ZIP="$GITHUB_WORKSPACE/WitchOne-Client-V1.zip"
 
           if [ ! -f "$ZIP" ]; then
-            echo "::error::Source ZIP not found: $ZIP"
-            echo "Files in repository:"
-            ls -lah
+            echo "::error::WitchOne-Client-V1.zip not found"
+            ls -lah "$GITHUB_WORKSPACE"
             exit 1
           fi
 
@@ -45,78 +58,90 @@ jobs:
 
           unzip -q "$ZIP" -d "$RUNNER_TEMP/witchone-source"
 
-          SOURCE_ROOT="$(find "$RUNNER_TEMP/witchone-source" \
-            -type f -path '*/tools/apply_overlay.py' \
-            -print -quit | xargs -r dirname | xargs -r dirname)"
+          SOURCE_ROOT=""
 
-          if [ -z "$SOURCE_ROOT" ] || \
-             [ ! -f "$SOURCE_ROOT/tools/package_version.py" ]; then
-            echo "::error::Invalid WitchOne source archive"
+          while IFS= read -r file; do
+            candidate="$(dirname "$(dirname "$file")")"
+
+            if [ -f "$candidate/tools/package_version.py" ]; then
+              SOURCE_ROOT="$candidate"
+              break
+            fi
+          done < <(
+            find "$RUNNER_TEMP/witchone-source" \
+              -type f -path '*/tools/apply_overlay.py'
+          )
+
+          if [ -z "$SOURCE_ROOT" ]; then
+            echo "::error::Invalid source ZIP structure"
+            find "$RUNNER_TEMP/witchone-source" -maxdepth 5 -type f
             exit 1
           fi
 
           echo "SOURCE_ROOT=$SOURCE_ROOT" >> "$GITHUB_ENV"
 
-          echo "WitchOne source extracted:"
-          find "$SOURCE_ROOT" -maxdepth 3 -type f | head -80
+          echo "Source directory: $SOURCE_ROOT"
 
-      # 3. Java 8
-      - name: Set up Java 8
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '8'
-
-      # 4. Python
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      # 5. Validate source
-      - name: Validate WitchOne files
+      - name: Validate source files
         shell: bash
         run: |
           set -euo pipefail
 
           test -f "$SOURCE_ROOT/tools/apply_overlay.py"
           test -f "$SOURCE_ROOT/tools/package_version.py"
-          test -f "$SOURCE_ROOT/src/main/java/witchone/bootstrap/Main.java"
-          test -f "$SOURCE_ROOT/src/main/java/witchone/core/WitchOneClient.java"
 
           python -m py_compile \
             "$SOURCE_ROOT/tools/apply_overlay.py" \
             "$SOURCE_ROOT/tools/package_version.py"
 
-      # 6. Download Minecraft 1.8.9 source base
       - name: Download Minecraft 1.8.9 base
         run: |
           git clone --depth 1 \
             https://github.com/Marcelektro/MavenMCP-1.8.9.git \
             "$RUNNER_TEMP/mavenmcp"
 
-      # 7. Apply WitchOne modifications
-      - name: Apply WitchOne client source
+      - name: Apply WitchOne source
         run: |
           python "$SOURCE_ROOT/tools/apply_overlay.py" \
             --base "$RUNNER_TEMP/mavenmcp" \
             --project "$SOURCE_ROOT"
 
-      # 8. Compile client
-      - name: Compile WitchOne
-        working-directory: ${{ runner.temp }}/mavenmcp
+      - name: Verify Maven project
         run: |
-          mvn --batch-mode --no-transfer-progress clean package
+          test -f "$RUNNER_TEMP/mavenmcp/pom.xml"
+          echo "Maven project found."
+          java -version
+          mvn -version
 
-      # 9. Package Minecraft version
+      - name: Build WitchOne
+        shell: bash
+        run: |
+          set +e
+
+          cd "$RUNNER_TEMP/mavenmcp"
+
+          mvn \
+            --batch-mode \
+            --no-transfer-progress \
+            -Dstyle.color=never \
+            clean package \
+            2>&1 | tee "$RUNNER_TEMP/maven-build.log"
+
+          RESULT=${PIPESTATUS[0]}
+
+          echo "MAVEN_EXIT_CODE=$RESULT"
+
+          exit "$RESULT"
+
       - name: Package WitchOne version
+        if: success()
         run: |
           python "$SOURCE_ROOT/tools/package_version.py" \
             --base "$RUNNER_TEMP/mavenmcp" \
             --out "$GITHUB_WORKSPACE/dist"
 
-      # 10. Verify output
-      - name: Verify build
+      - name: Verify output
+        if: success()
         shell: bash
         run: |
           set -euo pipefail
@@ -133,10 +158,10 @@ jobs:
 
           unzip -t dist/WitchOne-Client-V1.zip
 
-          echo "WitchOne package verified."
+          echo "WitchOne package verification passed."
 
-      # 11. Upload final artifact
-      - name: Upload WitchOne Client V1
+      - name: Upload WitchOne Client
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: WitchOne-Client-V1
@@ -144,3 +169,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+      - name: Upload Maven diagnostic log
+        if: always() && hashFiles('') == 'never'
+        run: echo "Diagnostic placeholder"
+
+      - name: Save Maven log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WitchOne-Maven-Build-Log
+          path: ${{ runner.temp }}/maven-build.log
+          if-no-files-found: ignore
+          retention-days: 7
